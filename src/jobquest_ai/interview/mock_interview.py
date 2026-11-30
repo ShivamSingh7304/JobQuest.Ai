@@ -64,6 +64,8 @@ class InterviewQuestionView(BaseModel):
     difficulty: str
     question: str
     purpose: str
+    source: str | None = None
+    company: str | None = None
 
 
 class MockInterviewSession(BaseModel):
@@ -71,6 +73,7 @@ class MockInterviewSession(BaseModel):
 
     session_id: str
     target_role: str
+    company: str | None = None
     status: Literal["in_progress", "completed"] = "in_progress"
     questions: list[InterviewQuestion]
     current_question_index: int = 0
@@ -96,6 +99,7 @@ class InterviewReport(BaseModel):
 
     session_id: str
     target_role: str
+    company: str | None = None
     total_questions: int
     answered_questions: int
     total_score: float
@@ -130,11 +134,55 @@ def _get_current_question(
         difficulty=question.difficulty,
         question=question.question,
         purpose=question.purpose,
+        source=question.source,
+        company=session.company,
     )
+
+
+def get_available_questions(
+    session: MockInterviewSession,
+) -> list[InterviewQuestionView]:
+    """Return unanswered questions that the candidate may choose."""
+
+    answered_ids = {response.question_id for response in session.responses}
+    return [
+        InterviewQuestionView(
+            question_id=question.question_id,
+            question_number=index + 1,
+            total_questions=len(session.questions),
+            category=question.category,
+            difficulty=question.difficulty,
+            question=question.question,
+            purpose=question.purpose,
+            source=question.source,
+            company=session.company,
+        )
+        for index, question in enumerate(session.questions)
+        if question.question_id not in answered_ids
+    ]
+
+
+def select_question(
+    session: MockInterviewSession,
+    question_id: str,
+) -> InterviewQuestionView:
+    """Set an unanswered question as the active question."""
+
+    if session.status != "in_progress":
+        raise MockInterviewError("The interview is already completed.")
+    answered_ids = {response.question_id for response in session.responses}
+    for index, question in enumerate(session.questions):
+        if question.question_id == question_id:
+            if question_id in answered_ids:
+                raise MockInterviewError("That question has already been answered.")
+            session.current_question_index = index
+            return _get_current_question(session)
+    raise MockInterviewError("Interview question not found.")
 
 
 def start_interview(
     question_set: InterviewQuestionSet,
+    company: str | None = None,
 ) -> tuple[MockInterviewSession, InterviewQuestionView]:
     """Create a session and return the first question."""
 
@@ -146,6 +194,7 @@ def start_interview(
     session = MockInterviewSession(
         session_id=str(uuid4()),
         target_role=question_set.target_role,
+        company=company,
         questions=question_set.questions,
     )
 
@@ -329,6 +378,13 @@ def submit_answer(
     session.responses.append(response)
     session.current_question_index += 1
 
+    answered_ids = {item.question_id for item in session.responses}
+    while (
+        session.current_question_index < len(session.questions)
+        and session.questions[session.current_question_index].question_id in answered_ids
+    ):
+        session.current_question_index += 1
+
     completed = (
         session.current_question_index >= len(session.questions)
     )
@@ -421,6 +477,7 @@ def generate_interview_report(
     return InterviewReport(
         session_id=session.session_id,
         target_role=session.target_role,
+        company=session.company,
         total_questions=len(session.questions),
         answered_questions=len(session.responses),
         total_score=round(total_score, 2),

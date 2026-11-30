@@ -323,6 +323,11 @@ class OverviewResponse(BaseModel):
     interviewing_applications: int
     saved_opportunities: int
     resume_count: int
+    applications_this_period: int
+    pending_reviews: int
+    response_rate: float
+    last_updated_at: datetime
+    funnel: dict[str, int]
     recent_applications: list[OverviewApplication]
 
 
@@ -359,6 +364,9 @@ InterviewDifficulty = Literal["easy", "medium", "hard"]
 class InterviewGenerateRequest(BaseModel):
     resume_id: int = Field(..., gt=0)
     target_role: str = Field(..., min_length=1, max_length=255)
+    company: str | None = Field(default=None, max_length=255)
+    designation: str | None = Field(default=None, max_length=255)
+    experience: Literal["fresher", "experienced"] | None = None
     job_description: str = Field(..., min_length=1, max_length=15_000)
     question_count: int = Field(default=5, ge=1, le=30)
     categories: list[InterviewCategory] | None = None
@@ -373,8 +381,10 @@ class InterviewStartResponse(BaseModel):
     session_id: str
     workflow_output_id: int
     target_role: str
+    company: str | None = None
     status: str
     question: dict[str, Any]
+    available_questions: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class InterviewTurnResponse(BaseModel):

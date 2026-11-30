@@ -22,7 +22,9 @@ from jobquest_ai.database.repositories.workflow_output_repository import (
 from jobquest_ai.interview.mock_interview import (
     MockInterviewError,
     MockInterviewSession,
+    get_available_questions,
     generate_interview_report,
+    select_question,
     start_interview,
     submit_answer,
 )
@@ -76,8 +78,14 @@ def generate_questions_and_start(
             question_count=payload.question_count,
             categories=payload.categories,
             difficulty=payload.difficulty,
+            company=payload.company,
+            designation=payload.designation,
+            experience=payload.experience,
         )
-        session, first_question = start_interview(question_set)
+        session, first_question = start_interview(
+            question_set,
+            company=payload.company,
+        )
     except (QuestionGenerationError, MockInterviewError) as exc:
         raise HTTPException(status_code=502, detail=f"Interview generation failed: {exc}") from exc
 
@@ -97,8 +105,49 @@ def generate_questions_and_start(
         session_id=session.session_id,
         workflow_output_id=output.id,
         target_role=session.target_role,
+        company=session.company,
         status=session.status,
         question=first_question.model_dump(),
+        available_questions=[
+            item.model_dump() for item in get_available_questions(session)
+        ],
+    )
+
+
+@router.post(
+    "/{session_id}/select",
+    response_model=InterviewStartResponse,
+    summary="Select another unanswered interview question",
+)
+def select_interview_question(
+    session_id: str,
+    question_id: str,
+    db: Annotated[Session, Depends(get_db)],
+    current_user: Annotated[User, Depends(get_current_user)],
+) -> InterviewStartResponse:
+    output = _get_session(session_id, current_user, db)
+    session_data = output.payload.get("session")
+    if not isinstance(session_data, dict):
+        raise HTTPException(status_code=500, detail="Interview session data is invalid.")
+    try:
+        session = MockInterviewSession.model_validate(session_data)
+        selected = select_question(session, question_id)
+    except MockInterviewError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    output.payload = {**output.payload, "session": session.model_dump(mode="json")}
+    db.commit()
+    db.refresh(output)
+    return InterviewStartResponse(
+        session_id=session.session_id,
+        workflow_output_id=output.id,
+        target_role=session.target_role,
+        company=session.company,
+        status=session.status,
+        question=selected.model_dump(),
+        available_questions=[
+            item.model_dump() for item in get_available_questions(session)
+        ],
     )
 
 
