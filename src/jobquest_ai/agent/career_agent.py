@@ -1,5 +1,7 @@
 import logging
+from datetime import datetime
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
@@ -8,7 +10,10 @@ from jobquest_ai.database.models.user import User
 from jobquest_ai.memory.memory_extractor import MemoryExtractionError
 from jobquest_ai.memory.memory_manager import MemoryManager
 from jobquest_ai.memory.user_md_manager import format_user_context
-from jobquest_ai.tools.calendar_tools import reset_calendar_context, set_calendar_context
+from jobquest_ai.tools.calendar_tools import (
+    reset_calendar_context,
+    set_calendar_context,
+)
 from jobquest_ai.tools.job_tools import reset_job_context, set_job_context
 
 logger = logging.getLogger(__name__)
@@ -58,6 +63,18 @@ class CareerAgent:
         route = self._tool_router.route(message)
         agent = self._agent_factory.create(route)
         system_messages = []
+        now = datetime.now(ZoneInfo("Asia/Calcutta"))
+        system_messages.append(
+            SystemMessage(
+                content=(
+                    "Current date and time context: "
+                    f"{now.isoformat()} (Asia/Calcutta). "
+                    "Use this to resolve explicit relative terms such as "
+                    "'today' and 'tomorrow'. Do not ask for an exact date "
+                    "when a clear date such as 'tomorrow' is already supplied."
+                )
+            )
+        )
         if context:
             system_messages.append(
                 SystemMessage(

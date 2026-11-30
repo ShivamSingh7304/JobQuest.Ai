@@ -18,6 +18,7 @@ from jobquest_ai.api.routes.overview import router as overview_router
 from jobquest_ai.api.routes.workflow_outputs import router as workflow_outputs_router
 from jobquest_ai.api.routes.jobs import router as jobs_router
 from jobquest_ai.api.routes.resumes import router as resumes_router
+from jobquest_ai.config.observability import setup_arize
 from jobquest_ai.database.connection import create_tables
 from jobquest_ai.api.middleware import RequestLoggingMiddleware
 from jobquest_ai.startup import warm_up_components
@@ -41,6 +42,7 @@ app.include_router(resumes_router)
 @app.on_event("startup")
 def startup():
     create_tables()
+    setup_arize()
     warm_up_components()
     logger.info("JobQuest.Ai API started")
 

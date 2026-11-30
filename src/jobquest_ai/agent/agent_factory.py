@@ -163,4 +163,5 @@ def create_career_agent(
     return CareerAgent(
         agent_factory=factory,
         memory_manager=MemoryManager(db) if db is not None else None,
+        db=db,
     )

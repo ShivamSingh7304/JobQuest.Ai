@@ -4,8 +4,10 @@ import asyncio
 import contextvars
 import json
 import logging
-from datetime import datetime, timezone
+import re
+from datetime import datetime, timedelta, timezone
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from langchain_core.tools import tool
 from sqlalchemy.orm import Session
@@ -22,6 +24,74 @@ _calendar_context: contextvars.ContextVar[tuple[Session, int] | None] = contextv
     "jobquest_calendar_context", default=None
 )
 logger = logging.getLogger(__name__)
+
+
+def resolve_calendar_datetime(
+    value: str,
+    time_zone: str = "Asia/Calcutta",
+    now: datetime | None = None,
+) -> datetime:
+    """Resolve an ISO timestamp or a clear relative/local calendar time."""
+    text = value.strip()
+    if not text:
+        raise ValueError("A calendar timestamp is required.")
+
+    try:
+        zone = ZoneInfo(time_zone)
+    except ZoneInfoNotFoundError as exc:
+        raise ValueError("The calendar timezone is invalid.") from exc
+
+    try:
+        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=zone)
+        return parsed
+    except ValueError:
+        pass
+
+    current = now or datetime.now(zone)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=zone)
+    else:
+        current = current.astimezone(zone)
+
+    relative_match = re.search(r"\b(today|tomorrow)\b", text, re.IGNORECASE)
+    if relative_match:
+        day_offset = 1 if relative_match.group(1).lower() == "tomorrow" else 0
+        calendar_day = (current + timedelta(days=day_offset)).date()
+    else:
+        explicit_date = re.search(r"\b(\d{4}-\d{2}-\d{2})\b", text)
+        if not explicit_date:
+            raise ValueError("Use an ISO 8601 timestamp or an explicit date.")
+        try:
+            calendar_day = datetime.strptime(explicit_date.group(1), "%Y-%m-%d").date()
+        except ValueError as exc:
+            raise ValueError("The calendar date is invalid.") from exc
+
+    time_match = re.search(
+        r"\b(\d{1,2})(?:[:.](\d{2}))?\s*(am|pm)?\b",
+        text,
+        re.IGNORECASE,
+    )
+    if not time_match:
+        raise ValueError("Include an explicit start or end time.")
+
+    hour = int(time_match.group(1))
+    minute = int(time_match.group(2) or "0")
+    meridiem = (time_match.group(3) or "").lower()
+    if meridiem:
+        if not 1 <= hour <= 12:
+            raise ValueError("The calendar time is invalid.")
+        hour = hour % 12 + (12 if meridiem == "pm" else 0)
+    elif hour > 23:
+        raise ValueError("The calendar time is invalid.")
+    if minute > 59:
+        raise ValueError("The calendar time is invalid.")
+
+    return datetime.combine(calendar_day, datetime.min.time(), tzinfo=zone).replace(
+        hour=hour,
+        minute=minute,
+    )
 
 
 def set_calendar_context(db: Session, user_id: int):
@@ -76,11 +146,9 @@ def create_calendar_event(
 ) -> str:
     """Create a Google Calendar event after the user clearly requests scheduling it.
 
-    Use ISO 8601 timestamps for start_time and end_time. The caller must pass
-    the exact date, start time, end time, and timezone from the user's request;
-    never use a default time. Ask a focused follow-up question if any required
-    time detail is missing or ambiguous. Do not claim success unless this tool
-    returns success=true.
+    start_time and end_time may be ISO 8601 timestamps or clear values such as
+    "tomorrow 11 am". Resolve relative dates against the supplied timezone and
+    never assume a missing date or time.
     """
     logger.info("calendar_create_started title=%s", title)
     context = _calendar_context.get()
@@ -89,14 +157,10 @@ def create_calendar_event(
     if not title.strip() or not start_time.strip() or not end_time.strip():
         return json.dumps({"success": False, "error": "title, start_time, and end_time are required."})
     try:
-        start = datetime.fromisoformat(start_time.replace("Z", "+00:00"))
-        end = datetime.fromisoformat(end_time.replace("Z", "+00:00"))
-    except ValueError:
-        return json.dumps({"success": False, "error": "Use ISO 8601 timestamps for the event times."})
-    if start.tzinfo is None:
-        start = start.replace(tzinfo=timezone.utc)
-    if end.tzinfo is None:
-        end = end.replace(tzinfo=timezone.utc)
+        start = resolve_calendar_datetime(start_time, time_zone)
+        end = resolve_calendar_datetime(end_time, time_zone)
+    except ValueError as exc:
+        return json.dumps({"success": False, "error": str(exc)})
     if end <= start:
         return json.dumps({"success": False, "error": "end_time must be after start_time."})
 
